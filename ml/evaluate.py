@@ -32,14 +32,21 @@ from .common import (  # noqa: E402
     validate_calibration,
     write_json,
 )
-from .prepare import INVENTORY_FILES, LEAF_MAP, OFFICIAL_SPLITS, verify_external  # noqa: E402
+from .prepare import (  # noqa: E402
+    INVENTORY_FILES,
+    LEAF_MAP,
+    OFFICIAL_SPLITS,
+    verify_external,
+    verify_extra,
+)
 from .train import (  # noqa: E402
     Images,
     checkpoint_model,
+    checkpoint_snapshot,
     collect_logits,
     data_fingerprint,
-    load_checkpoint,
     rosters,
+    verify_ancestry,
 )
 
 
@@ -102,11 +109,10 @@ def evaluate(args):
     splits, split_sha = read_splits(args.splits, args.root)
     if not splits["source"]["enabled"]:
         raise ValueError("evaluation requires an enabled dataset")
-    state = load_checkpoint(args.checkpoint)
+    state, checkpoint_sha = checkpoint_snapshot(args.checkpoint)
     config = state["config"]
     labels = config["active_class_mapping"]
     external = splits["source"].get("role") == "external_test"
-    checkpoint_sha = sha256(args.checkpoint)
     calibration_path = args.calibration or args.out_dir / "calibration.json"
     report_path = args.out_dir / f"eval_{args.split}.json"
     if external:
@@ -123,7 +129,8 @@ def evaluate(args):
         root = root or REPO / training["source"]["default_root"]
         trusted = (*OFFICIAL_SPLITS.values(), LEAF_MAP, *INVENTORY_FILES.values())
         inputs.update((root / name).resolve() for name in trusted)
-    for path in (args.splits, args.training_splits):
+    extra_path = getattr(args, "extra_splits", None)
+    for path in (args.splits, args.training_splits, extra_path):
         if path is not None:
             inputs.update((path.resolve(), path.with_name("manifest.json").resolve()))
     for output in (calibration_path, report_path):
@@ -136,6 +143,26 @@ def evaluate(args):
         ):
             raise ValueError("evaluation artifacts must use distinct paths")
         inputs.add(output.resolve())
+    verify_ancestry(config, checkpoint_sha)
+    if config.get("extra_train_val_sha256") is not None:
+        if extra_path is None:
+            raise ValueError("mixed checkpoint requires --extra-splits")
+        extra, extra_sha = read_splits(extra_path, getattr(args, "extra_root", None))
+        if (
+            config["extra_train_val_sha256"] != data_fingerprint(extra)
+            or config.get("extra_dataset") != extra["dataset"]
+            or config.get("extra_splits_sha256") != extra_sha
+        ):
+            raise ValueError("extra inventory differs from checkpoint")
+        verify_extra(extra, training)
+        if external:
+            verify_external(splits["test"], extra)
+    elif (
+        extra_path is not None
+        or config.get("extra_dataset") is not None
+        or config.get("extra_splits_sha256") is not None
+    ):
+        raise ValueError("unexpected or missing extra inventory fingerprint")
     if external:
         if training_sha != splits["training_splits_sha256"]:
             raise ValueError("external audit used a different training inventory")
@@ -201,6 +228,8 @@ def main():
     parser.add_argument("--splits", required=True, type=Path)
     parser.add_argument("--training-splits", type=Path)
     parser.add_argument("--training-root", type=Path)
+    parser.add_argument("--extra-splits", type=Path)
+    parser.add_argument("--extra-root", type=Path)
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--split", required=True, choices=("val", "test"))
     parser.add_argument("--calibration", type=Path)

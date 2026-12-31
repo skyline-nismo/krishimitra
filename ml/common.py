@@ -69,7 +69,9 @@ def active_labels(labels):
 
 def verify_label_digests(config, data):
     data = data.replace(b"\r\n", b"\n")
-    digest = labels_sha256(data)
+    if b"\r" in data:
+        raise ValueError("invalid labels line endings")
+    digest = hashlib.sha256(data).hexdigest()
     legacy = config["labels_sha256"] == LEGACY_CRLF
     legacy_keys = {"legacy_labels_sha256_crlf", "labels_sha256_crlf"} & config.keys()
     if legacy or legacy_keys:

@@ -15,7 +15,8 @@ index. Such a taxonomy needs a canonical mapping before integration into inferen
   `fba30c6a7965e49be94b47a62f8aff6cfb1c35c27f475f22092b56db41745e84`.
   Confirm the archive hash and terms before training. Preparation consumes an
   extracted local snapshot and audits image hashes and split assignments.
-- PlantDoc is reserved for an independent test using the canonical crosswalk.
+- The historical `model-v0.1.0` used PlantVillage alone for training.
+  PlantDoc was reserved for independent external evaluation.
   MangoLeafBD has a future training slot with eight classes, about 4,000 images
   and about 1,800 leaves. [MangoLeafBD DOI](https://doi.org/10.17632/hxsnvwty3r.1)
 - Official test assignments stay held out. Leaf-map groups, crop aliases and
@@ -147,16 +148,33 @@ The manifest stores both report hashes in `report_sha256`.
 
 An explicit preparation run can audit a disabled registry entry. Review its
 taxonomy and grouping, then enable the entry and regenerate its splits before
-training or evaluation. Folder datasets accept
-label folders at the root or directly under `train/` and `test/`. External test
-entries stay test-only. Pass `--training-splits` with the original audited
+training or evaluation.
+
+## PlantDoc field fine-tuning
+
+The field workflow uses two entries in `ml/datasets.json`. Keep their roots
+separate as described in [data preparation](data.md).
+
+| Dataset | Role | Upstream partition |
+| --- | --- | --- |
+| `plantdoc_train` | `train_expansion` | `train` |
+| `plantdoc` | `external_test` | `test` |
+
+Both entries use the authoritative `crosswalk` in
+`src/krishimitra/ml/labels.json`. Excluded and unapproved aliases stay in
+quarantine. Generic leaf folders do not imply healthy leaves.
+Supply `--extra-splits` and `--extra-root` for mixed training and evaluation.
+Initialization requires the same primary inventory and every extra inventory
+used by the parent checkpoints. Resume from the run's own `last.pt` with the
+original settings, including the planned epoch count.
+
+Pass `--training-splits` with the original audited
 training split file to both external preparation and final evaluation. Set
 `--training-root` for a non-default training snapshot. Either step rejects
 image hashes, source groups or normalized photo IDs shared with training or
 validation, even when the labels differ.
 Other folder datasets receive a seeded group split
-around 70/15/15. New datasets can map folder names to existing indices using
-`label_map` in the registry, or declare a crop and an exhaustive
+around 70/15/15. A local taxonomy can declare a crop and an exhaustive
 `healthy_folders` list when all other class folders denote disease.
 
 ## Scope

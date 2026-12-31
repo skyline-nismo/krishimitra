@@ -42,13 +42,25 @@ from .common import (  # noqa: E402
 
 # The original T4 inventory predates photo IDs and active eligibility.
 T4_SPLITS_SHA256 = "d192673cf51ab4d6132c3b2ff2a27fc341efb0aac2789f1d621fcc5a619f0bde"
-VARIANT = re.compile(
-    r"(?:[_ -](?:flip(?:ped)?(?:[_ -]?(?:horizontal|vertical|[hv]))?"
-    r"|(?:horizontal|vertical|[hv])[_ -]?flip|rot(?:ated?|ation)?(?:[_ -]?\d+(?:[_ -]?deg)?)?"
-    r"|aug(?:mented)?|copy|(?:0|90|180|270)[_ -]?deg"
-    r"|masked|segmented|gr[ae]yscale|color|final|variant|crop|patch|tile|subimage)"
-    r"\d*(?:[_ -]\d+)*|\s*\(\d+\)|\.(?:jpe?g|png|webp)(?:_\d+)*)$"
+CAPTURE = re.compile(
+    r"^(?:(?P<uuid>[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})|(?!\d+___)[0-9a-f]{8,64}"
+    r"|(?:id|img|dsc|camera)[_-]?\d+)___"
 )
+
+
+def variant_pattern(optional, required):
+    return re.compile(
+        rf"(?:[_ -](?:flip(?:ped)?(?:{optional}(?:horizontal|vertical|[hv]))?"
+        rf"|(?:horizontal|vertical|[hv]){optional}flip"
+        rf"|rot(?:ated?|ation)?(?:{optional}\d+(?:{optional}deg)?)?"
+        rf"|aug(?:mented)?|copy|(?:0|90|180|270){optional}deg"
+        r"|masked|segmented|gr[ae]yscale|color|final|variant|crop|patch|tile|subimage)"
+        rf"\d*(?:{required}\d+)*|\s*\(\d+\)|\.(?:jpe?g|png|webp)(?:_\d+)*)$"
+    )
+
+
+V1_VARIANT = variant_pattern("[_ -]?", "[_ -]")
+VARIANT = variant_pattern("[_ -]*", "[_ -]+")
 PARTITIONS = ("train", "val", "test")
 LEAF_MAP = "leaf_grouping/leaf-map.json"
 OFFICIAL_SPLITS = {part: f"splits/color_{part}.txt" for part in ("train", "test")}
@@ -59,18 +71,27 @@ INVENTORY_FILES = {
 JPEG_VERIFICATION_ERRORS = (OSError, SyntaxError, ValueError)
 
 
+def capture_parts(stem):
+    # Strip views first so a camera original followed by ___flip keeps its ID.
+    match = CAPTURE.match(stem)
+    if match and "___" in original_stem(stem):
+        return stem[: match.end() - 3], stem[match.end() :]
+    return "", stem
+
+
 def map_stem(stem):
-    stem = stem.casefold().replace("_final_masked", "").split("___")[-1]
-    return stem.split("copy", 1)[0].strip()
+    return capture_parts(stem.casefold().replace("_final_masked", ""))[1]
 
 
 def original_stem(stem, *, folder=False):
-    stem = map_stem(stem).rstrip("_- ")
+    stem = stem.casefold().replace("_final_masked", "").rstrip("_- ")
     while True:
         previous = stem
         stem = VARIANT.sub("", stem).rstrip("_- ")
         if folder:
-            stem = re.sub(r"(?:_\d+)+$", "", stem).rstrip("_- ")
+            camera = re.search(r"(?:^|___)(?:id|img|dsc|camera)_\d+(?=_|$)", stem)
+            start = camera.end() if camera else 0
+            stem = stem[:start] + re.sub(r"(?:_\d+)+$", "", stem[start:]).rstrip("_- ")
         if previous == stem:
             break
     if not any(character.isalnum() for character in stem):
@@ -79,11 +100,24 @@ def original_stem(stem, *, folder=False):
 
 
 def label_token(value):
-    return re.sub(r"[\s_]+", " ", value.strip().casefold())
+    return re.sub(r"[\s_]+", " ", value).strip().casefold()
 
 
 def photo_id(row):
     return original_stem(PurePosixPath(row["path"]).stem, folder=True)
+
+
+def v1_photo_id(row):
+    stem = PurePosixPath(row["path"]).stem.casefold().replace("_final_masked", "").split("___")[-1]
+    stem = stem.split("copy", 1)[0].strip().rstrip("_- ")
+    while True:
+        previous = stem
+        stem = V1_VARIANT.sub("", stem).rstrip("_- ")
+        stem = re.sub(r"(?:_\d+)+$", "", stem).rstrip("_- ")
+        if previous == stem:
+            if not any(c.isalnum() for c in stem):
+                raise ValueError("invalid split row: missing V1 leaf stem")
+            return stem
 
 
 def resolve_labels(dataset, entry, label_map):
@@ -97,13 +131,12 @@ def resolve_labels(dataset, entry, label_map):
         if label["dataset_source"] == source
     }
     crosswalk = label_map.get("crosswalk", {})
-    if dataset == crosswalk.get("dataset_source"):
-        labels.update(
-            {label_token(name): canonical[index] for name, index in crosswalk["overlaps"].items()}
-        )
-    labels.update(
-        {label_token(name): canonical[index] for name, index in entry.get("label_map", {}).items()}
-    )
+    if source == crosswalk.get("dataset_source"):
+        excluded = {label_token(name) for name in crosswalk["exclusions"]}
+        for name, index in crosswalk["overlaps"].items():
+            token = label_token(name)
+            if token not in excluded:
+                labels[token] = canonical[index]
     return labels
 
 
@@ -151,7 +184,26 @@ def plant_rows(root):
             yield row, (group, grouping), None
 
 
-def folder_rows(root, role):
+def plantdoc_layout(root, entry, registry):
+    partition = entry["upstream_partition"]
+    opposite = "test" if partition == "train" else "train"
+    forbidden = {opposite}
+    for name, other in registry.items():
+        if other.get("upstream_partition") == opposite:
+            forbidden.update((name, Path(other["default_root"]).name))
+    root = local_root(root)
+    if any(part.casefold() in forbidden for part in root.parts) or any(
+        child.name.casefold() in forbidden and child.is_dir() for child in root.iterdir()
+    ):
+        raise ValueError(f"upstream {opposite} folder conflicts with {entry['role']}")
+    return root.name.casefold() in {partition, Path(entry["default_root"]).name}
+
+
+def folder_rows(root, entry):
+    role = entry["role"]
+    flat = True
+    if entry.get("label_source") == "plantdoc":
+        flat = plantdoc_layout(root, entry, read_json(REGISTRY))
     for directory in sorted(root.iterdir()):
         try:
             reject_link(directory)
@@ -160,9 +212,11 @@ def folder_rows(root, role):
             continue
         if not directory.is_dir():
             continue
-        if directory.name in {"train", "test"}:
+        if directory.name.casefold() in {"train", "test"}:
             folders = sorted(directory.iterdir())
         else:
+            if role == "train_expansion" and not flat:
+                raise ValueError("flat PlantDoc expansion requires a train or plantdoc_train root")
             folders = [directory]
         for folder in folders:
             try:
@@ -242,14 +296,17 @@ def group_partitions(groups, official, fraction, seed):
 
 
 def photo_keys(row, original):
-    if row["grouping"] == "folder":
-        yield "folder", original
+    yield "photo", original
+    capture = CAPTURE.match(PurePosixPath(row["path"]).stem.casefold())
+    if capture and capture["uuid"]:
+        yield "capture", capture["uuid"]
         return
-    # Different crops can reuse camera filenames after distinct capture prefixes.
-    crop = row["source_label"].casefold().split("___")[0]
-    prefix = PurePosixPath(row["path"]).stem.casefold().rpartition("___")[0]
-    yield "crop", crop, original
-    yield "capture", prefix, original
+    pv_group = row.get("grouping") in {"leaf_map", "crop_alias", "fallback"}
+    if not pv_group and not row.get("path", "").startswith("raw/color/"):
+        return
+    prefix, _ = capture_parts(original)
+    if prefix:
+        yield "capture", prefix
 
 
 def conflicting_views(groups):
@@ -261,6 +318,10 @@ def conflicting_views(groups):
             photo = photo_id(row)
             for key in photo_keys(row, photo):
                 originals[key].add(group)
+            # The PV leaf table uses the stem without the capture prefix.
+            _, photo = capture_parts(photo)
+            crop = row["source_label"].casefold().split("___")[0]
+            originals["crop", crop, photo].add(group)
             # Preserve cross-crop evidence for explicitly augmented filenames.
             key = ("photo", photo)
             by_variant[key].add(group)
@@ -295,11 +356,7 @@ def verify_isolation(partitions):
         for name in PARTITIONS:
             rows = partitions[name]
             if key == "source_photo_id":
-                current = {
-                    identity
-                    for row in rows
-                    for identity in photo_keys(row, row.get(key) or photo_id(row))
-                }
+                current = {identity for row in rows for identity in photo_keys(row, photo_id(row))}
             else:
                 current = {row[key] for row in rows}
             if key in {"sha256", "path"} and len(current) != len(rows):
@@ -368,6 +425,7 @@ def verify_official(groups, root, quarantine):
 
 def verify_audit(splits, audit, source_root=None, digest=None):
     legacy = digest == T4_SPLITS_SHA256
+    current_ids = True
     required = ("path", "group", "grouping", "sha256", "source_label", "label")
     for part in PARTITIONS:
         for row in splits[part]:
@@ -375,12 +433,22 @@ def verify_audit(splits, audit, source_root=None, digest=None):
                 any(not isinstance(row.get(k), str) or not row[k].strip() for k in required)
                 or "official_split" not in row
                 or not re.fullmatch(r"[0-9a-f]{64}", row["sha256"])
-                or (not legacy and row.get("source_photo_id") != photo_id(row))
+                or (not legacy and not row.get("source_photo_id"))
             ):
                 raise ValueError("invalid split row or image digest")
+            if not legacy and row["source_photo_id"] != photo_id(row):
+                current_ids = False
+    # Both formats used schema 1. Require one rule throughout and keep fingerprinted rows intact.
+    if not current_ids and not (
+        splits["dataset"] == "plantvillage"
+        and same_json(splits.get("schema_version"), 1)
+        and all(row["source_photo_id"] == v1_photo_id(row) for p in PARTITIONS for row in splits[p])
+    ):
+        raise ValueError("invalid split row or image digest")
     verify_isolation(splits)
     entry = splits["source"]
-    if entry != read_json(REGISTRY)[splits["dataset"]] or any(
+    registry = read_json(REGISTRY)
+    if entry != registry[splits["dataset"]] or any(
         not same_json(audit.get(key), value)
         for key, value in splits.items()
         if key not in PARTITIONS
@@ -388,6 +456,10 @@ def verify_audit(splits, audit, source_root=None, digest=None):
         raise ValueError("split metadata differs from audit or registry")
     plant = entry["layout"] == "plantvillage_hf"
     external = entry.get("role") == "external_test"
+    if entry.get("label_source") == "plantdoc":
+        if source_root is None:
+            raise ValueError("PlantDoc replay requires the source root")
+        flat = plantdoc_layout(source_root, entry, registry)
     for label in splits["labels"].values():
         validate_label_types(label, local=local_taxonomy(entry))
     if not external and any(not splits[part] for part in PARTITIONS):
@@ -445,10 +517,21 @@ def verify_audit(splits, audit, source_root=None, digest=None):
     data = (REPO / LABELS_FILE).read_bytes()
     verify_label_digests(splits, data)
     verify_label_digests(audit, data)
-    if plant or external or splits["labels_file"] == LABELS_FILE:
+    if not local_taxonomy(entry) or splits["labels_file"] == LABELS_FILE:
         known = resolve_labels(splits["dataset"], entry, json.loads(data))
         for rows in groups.values():
             for row in rows:
+                if entry.get("label_source") == "plantdoc":
+                    parts = row["path"].split("/")
+                    if (
+                        len(parts) not in (2, 3)
+                        or (len(parts) == 2 and not external and not flat)
+                        or (len(parts) == 3 and parts[0].casefold() != entry["upstream_partition"])
+                        or parts[-2] != row["source_label"]
+                        or row["grouping"] != "folder"
+                        or row["group"] != f"{label_token(row['label'])}:::folder:::{photo_id(row)}"
+                    ):
+                        raise ValueError("split differs from source folder")
                 label = splits["labels"][row["label"]]
                 if (plant or external or label["class_index"] is not None) and (
                     label != known.get(label_token(row["source_label"]))
@@ -457,20 +540,27 @@ def verify_audit(splits, audit, source_root=None, digest=None):
                     raise ValueError("split label differs from canonical map")
 
 
-def verify_external(rows, training):
-    if training["source"].get("role") == "external_test" or not training["train"]:
-        raise ValueError("expected an audited training inventory")
-
+def verify_disjoint(rows, training, description):
     def identities(row):
         yield "hash", row["sha256"]
         yield "group", row["group"].casefold()
-        yield "photo", row["source_photo_id"] if "source_photo_id" in row else photo_id(row)
+        yield from photo_keys(row, photo_id(row))
 
-    inventory = {
-        key for part in ("train", "val") for row in training[part] for key in identities(row)
-    }
+    inventory = {key for part in PARTITIONS for row in training[part] for key in identities(row)}
     if any(key in inventory for row in rows for key in identities(row)):
-        raise ValueError("external test overlaps training or validation")
+        raise ValueError(f"{description} overlaps another dataset")
+
+
+def verify_extra(extra, primary):
+    if not extra["source"]["enabled"] or extra["source"].get("role") == "external_test":
+        raise ValueError("extra training dataset must be enabled with a training role")
+    verify_disjoint((row for part in PARTITIONS for row in extra[part]), primary, "extra dataset")
+
+
+def verify_external(rows, training):
+    if training["source"].get("role") == "external_test" or not training["train"]:
+        raise ValueError("expected an audited training inventory")
+    verify_disjoint(rows, training, "external test")
 
 
 def one_sided(rows, labels):
@@ -488,6 +578,9 @@ def one_sided(rows, labels):
 def prepare(args, entry):
     root = local_root(args.root)
     label_bytes = args.labels.read_bytes()
+    if entry.get("label_source") == "plantdoc":
+        expected = labels_sha256((REPO / LABELS_FILE).read_bytes())
+        verify_label_digests({"labels_sha256": expected}, label_bytes)
     label_map = json.loads(label_bytes)
     known = resolve_labels(args.dataset, entry, label_map)
     labels = {}
@@ -496,7 +589,7 @@ def prepare(args, entry):
     quirks = 0
     plant = entry["layout"] == "plantvillage_hf"
     role = entry.get("role", "train")
-    rows = plant_rows(root) if plant else folder_rows(root, role)
+    rows = plant_rows(root) if plant else folder_rows(root, entry)
     for row, grouping, reason in rows:
         if reason:
             quarantine.append({**row, "reason": reason})

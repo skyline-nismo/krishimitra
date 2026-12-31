@@ -67,7 +67,7 @@ Open `http://localhost:8000`. The default build leaves the model out. After Part
 docker build --build-arg FETCH_MODEL=true -t krishimitra .
 ```
 
-`/healthz` checks service liveness. `/readyz` returns 503 until the approved model loads. Before deploying the [Render Blueprint](render.yaml) after Part B, enable `FETCH_MODEL` and verify the Free plan, Docker runtime, build argument, and `/healthz` health check in the Render dashboard.
+`/healthz` checks service liveness. `/readyz` returns 503 until the approved model loads. The [Render Blueprint](render.yaml) includes `FETCH_MODEL=true` for Docker builds fetching the pinned `model-v0.1.0` release; verify the Free plan, Docker runtime, build argument, and `/healthz` health check in the Render dashboard.
 
 ## Trust boundaries
 

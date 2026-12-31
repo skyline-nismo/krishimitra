@@ -168,8 +168,9 @@ raspberry, soybean and squash are release-ineligible because PlantVillage has
 only healthy or only diseased labels for each of those crops. Any additional
 crop losing one category in the active training set is also ineligible.
 
-The manifest status is `candidate_pending_field_validation`. A download URL is
-pending a reviewed model release.
+The manifest status is `approved` (`model_version` `0.1.0`) and points to the
+pinned `model-v0.1.0` release asset (`leaf.onnx`). The weights remain trained on
+PlantVillage lab images and still require real-world field validation.
 
 Distributed `leaf.onnx` weights derived from `mohanty/PlantVillage` carry
 [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).

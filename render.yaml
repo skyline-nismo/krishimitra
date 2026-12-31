@@ -9,7 +9,6 @@ services:
         value: production
       - key: KRISHIMITRA_HOST
         value: "0.0.0.0"
-      # Enable after Part B publishes model-v0.1.0 and approves the manifest.
       # Verify Docker build-arg passing for this variable in the Render dashboard.
-      # - key: FETCH_MODEL
-      #   value: "true"
+      - key: FETCH_MODEL
+        value: "true"

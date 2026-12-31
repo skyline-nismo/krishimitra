@@ -1,6 +1,6 @@
 {
-  "status": "candidate_pending_field_validation",
-  "model_version": null,
+  "status": "approved",
+  "model_version": "0.1.0",
   "model_file": "leaf.onnx",
   "model": "mobilenet_v3_small",
   "sha256": "8d5e306302b20006be67fe7d8a31bddeca20c9b094b442f8df605918142cddb2",
@@ -577,5 +577,16 @@
     "val": "5475543040ed2c3629fcfd2acb3d3c7a04d4a7fbede3aaed783bf9767f6a1ee6",
     "test": "101541a01947286f4a525244651e3a6e9a155a2ef0efa33de2428493fdbb2ea5"
   },
-  "download_url": null
+  "download_url": "https://github.com/skyline-nismo/krishimitra/releases/download/model-v0.1.0/leaf.onnx",
+  "enabled_crops": [
+    "apple",
+    "bell_pepper",
+    "cherry",
+    "corn",
+    "grape",
+    "peach",
+    "potato",
+    "strawberry",
+    "tomato"
+  ]
 }

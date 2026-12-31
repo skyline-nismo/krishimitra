@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: krishimitra
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: KRISHIMITRA_ENVIRONMENT
+        value: production
+      - key: KRISHIMITRA_HOST
+        value: "0.0.0.0"
+      # Enable after Part B publishes model-v0.1.0 and approves the manifest.
+      # Verify Docker build-arg passing for this variable in the Render dashboard.
+      # - key: FETCH_MODEL
+      #   value: "true"

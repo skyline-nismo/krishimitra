@@ -1,0 +1,581 @@
+{
+  "status": "candidate_pending_field_validation",
+  "model_version": null,
+  "model_file": "leaf.onnx",
+  "model": "mobilenet_v3_small",
+  "sha256": "8d5e306302b20006be67fe7d8a31bddeca20c9b094b442f8df605918142cddb2",
+  "checkpoint_sha256": "d1c31ab378ff193fe7584d0f8a2710357c7e9bb905bce5414b1ded02c461916f",
+  "labels_file": "src/krishimitra/ml/labels.json",
+  "labels_sha256": "fd7ce1dd1e3f0d7e4ce288643268712edca77d67336783bca3c254f41872e265",
+  "active_class_mapping": [
+    {
+      "class_index": 0,
+      "source_label": "Apple___Apple_scab",
+      "dataset_source": "plantvillage",
+      "crop": "apple",
+      "condition": "scab",
+      "health_category": "disease",
+      "display_name_en": "Apple \u2014 scab",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 0
+    },
+    {
+      "class_index": 1,
+      "source_label": "Apple___Black_rot",
+      "dataset_source": "plantvillage",
+      "crop": "apple",
+      "condition": "black_rot",
+      "health_category": "disease",
+      "display_name_en": "Apple \u2014 black rot",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 1
+    },
+    {
+      "class_index": 2,
+      "source_label": "Apple___Cedar_apple_rust",
+      "dataset_source": "plantvillage",
+      "crop": "apple",
+      "condition": "cedar_apple_rust",
+      "health_category": "disease",
+      "display_name_en": "Apple \u2014 cedar apple rust",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 2
+    },
+    {
+      "class_index": 3,
+      "source_label": "Apple___healthy",
+      "dataset_source": "plantvillage",
+      "crop": "apple",
+      "condition": "healthy",
+      "health_category": "healthy",
+      "display_name_en": "Apple \u2014 healthy",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 3
+    },
+    {
+      "class_index": 4,
+      "source_label": "Blueberry___healthy",
+      "dataset_source": "plantvillage",
+      "crop": "blueberry",
+      "condition": "healthy",
+      "health_category": "healthy",
+      "display_name_en": "Blueberry \u2014 healthy",
+      "display_name_hi": null,
+      "release_eligible": false,
+      "output_index": 4
+    },
+    {
+      "class_index": 5,
+      "source_label": "Cherry_(including_sour)___Powdery_mildew",
+      "dataset_source": "plantvillage",
+      "crop": "cherry",
+      "condition": "powdery_mildew",
+      "health_category": "disease",
+      "display_name_en": "Cherry \u2014 powdery mildew",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 5
+    },
+    {
+      "class_index": 6,
+      "source_label": "Cherry_(including_sour)___healthy",
+      "dataset_source": "plantvillage",
+      "crop": "cherry",
+      "condition": "healthy",
+      "health_category": "healthy",
+      "display_name_en": "Cherry \u2014 healthy",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 6
+    },
+    {
+      "class_index": 7,
+      "source_label": "Corn_(maize)___Cercospora_leaf_spot Gray_leaf_spot",
+      "dataset_source": "plantvillage",
+      "crop": "corn",
+      "condition": "gray_leaf_spot",
+      "health_category": "disease",
+      "display_name_en": "Corn \u2014 gray leaf spot",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 7
+    },
+    {
+      "class_index": 8,
+      "source_label": "Corn_(maize)___Common_rust_",
+      "dataset_source": "plantvillage",
+      "crop": "corn",
+      "condition": "common_rust",
+      "health_category": "disease",
+      "display_name_en": "Corn \u2014 common rust",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 8
+    },
+    {
+      "class_index": 9,
+      "source_label": "Corn_(maize)___Northern_Leaf_Blight",
+      "dataset_source": "plantvillage",
+      "crop": "corn",
+      "condition": "northern_leaf_blight",
+      "health_category": "disease",
+      "display_name_en": "Corn \u2014 northern leaf blight",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 9
+    },
+    {
+      "class_index": 10,
+      "source_label": "Corn_(maize)___healthy",
+      "dataset_source": "plantvillage",
+      "crop": "corn",
+      "condition": "healthy",
+      "health_category": "healthy",
+      "display_name_en": "Corn \u2014 healthy",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 10
+    },
+    {
+      "class_index": 11,
+      "source_label": "Grape___Black_rot",
+      "dataset_source": "plantvillage",
+      "crop": "grape",
+      "condition": "black_rot",
+      "health_category": "disease",
+      "display_name_en": "Grape \u2014 black rot",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 11
+    },
+    {
+      "class_index": 12,
+      "source_label": "Grape___Esca_(Black_Measles)",
+      "dataset_source": "plantvillage",
+      "crop": "grape",
+      "condition": "esca",
+      "health_category": "disease",
+      "display_name_en": "Grape \u2014 esca",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 12
+    },
+    {
+      "class_index": 13,
+      "source_label": "Grape___Leaf_blight_(Isariopsis_Leaf_Spot)",
+      "dataset_source": "plantvillage",
+      "crop": "grape",
+      "condition": "isariopsis_leaf_spot",
+      "health_category": "disease",
+      "display_name_en": "Grape \u2014 isariopsis leaf spot",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 13
+    },
+    {
+      "class_index": 14,
+      "source_label": "Grape___healthy",
+      "dataset_source": "plantvillage",
+      "crop": "grape",
+      "condition": "healthy",
+      "health_category": "healthy",
+      "display_name_en": "Grape \u2014 healthy",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 14
+    },
+    {
+      "class_index": 15,
+      "source_label": "Orange___Haunglongbing_(Citrus_greening)",
+      "dataset_source": "plantvillage",
+      "crop": "orange",
+      "condition": "citrus_greening",
+      "health_category": "disease",
+      "display_name_en": "Orange \u2014 citrus greening",
+      "display_name_hi": null,
+      "release_eligible": false,
+      "output_index": 15
+    },
+    {
+      "class_index": 16,
+      "source_label": "Peach___Bacterial_spot",
+      "dataset_source": "plantvillage",
+      "crop": "peach",
+      "condition": "bacterial_spot",
+      "health_category": "disease",
+      "display_name_en": "Peach \u2014 bacterial spot",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 16
+    },
+    {
+      "class_index": 17,
+      "source_label": "Peach___healthy",
+      "dataset_source": "plantvillage",
+      "crop": "peach",
+      "condition": "healthy",
+      "health_category": "healthy",
+      "display_name_en": "Peach \u2014 healthy",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 17
+    },
+    {
+      "class_index": 18,
+      "source_label": "Pepper,_bell___Bacterial_spot",
+      "dataset_source": "plantvillage",
+      "crop": "bell_pepper",
+      "condition": "bacterial_spot",
+      "health_category": "disease",
+      "display_name_en": "Bell pepper \u2014 bacterial spot",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 18
+    },
+    {
+      "class_index": 19,
+      "source_label": "Pepper,_bell___healthy",
+      "dataset_source": "plantvillage",
+      "crop": "bell_pepper",
+      "condition": "healthy",
+      "health_category": "healthy",
+      "display_name_en": "Bell pepper \u2014 healthy",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 19
+    },
+    {
+      "class_index": 20,
+      "source_label": "Potato___Early_blight",
+      "dataset_source": "plantvillage",
+      "crop": "potato",
+      "condition": "early_blight",
+      "health_category": "disease",
+      "display_name_en": "Potato \u2014 early blight",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 20
+    },
+    {
+      "class_index": 21,
+      "source_label": "Potato___Late_blight",
+      "dataset_source": "plantvillage",
+      "crop": "potato",
+      "condition": "late_blight",
+      "health_category": "disease",
+      "display_name_en": "Potato \u2014 late blight",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 21
+    },
+    {
+      "class_index": 22,
+      "source_label": "Potato___healthy",
+      "dataset_source": "plantvillage",
+      "crop": "potato",
+      "condition": "healthy",
+      "health_category": "healthy",
+      "display_name_en": "Potato \u2014 healthy",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 22
+    },
+    {
+      "class_index": 23,
+      "source_label": "Raspberry___healthy",
+      "dataset_source": "plantvillage",
+      "crop": "raspberry",
+      "condition": "healthy",
+      "health_category": "healthy",
+      "display_name_en": "Raspberry \u2014 healthy",
+      "display_name_hi": null,
+      "release_eligible": false,
+      "output_index": 23
+    },
+    {
+      "class_index": 24,
+      "source_label": "Soybean___healthy",
+      "dataset_source": "plantvillage",
+      "crop": "soybean",
+      "condition": "healthy",
+      "health_category": "healthy",
+      "display_name_en": "Soybean \u2014 healthy",
+      "display_name_hi": null,
+      "release_eligible": false,
+      "output_index": 24
+    },
+    {
+      "class_index": 25,
+      "source_label": "Squash___Powdery_mildew",
+      "dataset_source": "plantvillage",
+      "crop": "squash",
+      "condition": "powdery_mildew",
+      "health_category": "disease",
+      "display_name_en": "Squash \u2014 powdery mildew",
+      "display_name_hi": null,
+      "release_eligible": false,
+      "output_index": 25
+    },
+    {
+      "class_index": 26,
+      "source_label": "Strawberry___Leaf_scorch",
+      "dataset_source": "plantvillage",
+      "crop": "strawberry",
+      "condition": "leaf_scorch",
+      "health_category": "disease",
+      "display_name_en": "Strawberry \u2014 leaf scorch",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 26
+    },
+    {
+      "class_index": 27,
+      "source_label": "Strawberry___healthy",
+      "dataset_source": "plantvillage",
+      "crop": "strawberry",
+      "condition": "healthy",
+      "health_category": "healthy",
+      "display_name_en": "Strawberry \u2014 healthy",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 27
+    },
+    {
+      "class_index": 28,
+      "source_label": "Tomato___Bacterial_spot",
+      "dataset_source": "plantvillage",
+      "crop": "tomato",
+      "condition": "bacterial_spot",
+      "health_category": "disease",
+      "display_name_en": "Tomato \u2014 bacterial spot",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 28
+    },
+    {
+      "class_index": 29,
+      "source_label": "Tomato___Early_blight",
+      "dataset_source": "plantvillage",
+      "crop": "tomato",
+      "condition": "early_blight",
+      "health_category": "disease",
+      "display_name_en": "Tomato \u2014 early blight",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 29
+    },
+    {
+      "class_index": 30,
+      "source_label": "Tomato___Late_blight",
+      "dataset_source": "plantvillage",
+      "crop": "tomato",
+      "condition": "late_blight",
+      "health_category": "disease",
+      "display_name_en": "Tomato \u2014 late blight",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 30
+    },
+    {
+      "class_index": 31,
+      "source_label": "Tomato___Leaf_Mold",
+      "dataset_source": "plantvillage",
+      "crop": "tomato",
+      "condition": "leaf_mold",
+      "health_category": "disease",
+      "display_name_en": "Tomato \u2014 leaf mold",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 31
+    },
+    {
+      "class_index": 32,
+      "source_label": "Tomato___Septoria_leaf_spot",
+      "dataset_source": "plantvillage",
+      "crop": "tomato",
+      "condition": "septoria_leaf_spot",
+      "health_category": "disease",
+      "display_name_en": "Tomato \u2014 septoria leaf spot",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 32
+    },
+    {
+      "class_index": 33,
+      "source_label": "Tomato___Spider_mites Two-spotted_spider_mite",
+      "dataset_source": "plantvillage",
+      "crop": "tomato",
+      "condition": "two_spotted_spider_mite",
+      "health_category": "disease",
+      "display_name_en": "Tomato \u2014 two spotted spider mite",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 33
+    },
+    {
+      "class_index": 34,
+      "source_label": "Tomato___Target_Spot",
+      "dataset_source": "plantvillage",
+      "crop": "tomato",
+      "condition": "target_spot",
+      "health_category": "disease",
+      "display_name_en": "Tomato \u2014 target spot",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 34
+    },
+    {
+      "class_index": 35,
+      "source_label": "Tomato___Tomato_Yellow_Leaf_Curl_Virus",
+      "dataset_source": "plantvillage",
+      "crop": "tomato",
+      "condition": "yellow_leaf_curl_virus",
+      "health_category": "disease",
+      "display_name_en": "Tomato \u2014 yellow leaf curl virus",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 35
+    },
+    {
+      "class_index": 36,
+      "source_label": "Tomato___Tomato_mosaic_virus",
+      "dataset_source": "plantvillage",
+      "crop": "tomato",
+      "condition": "mosaic_virus",
+      "health_category": "disease",
+      "display_name_en": "Tomato \u2014 mosaic virus",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 36
+    },
+    {
+      "class_index": 37,
+      "source_label": "Tomato___healthy",
+      "dataset_source": "plantvillage",
+      "crop": "tomato",
+      "condition": "healthy",
+      "health_category": "healthy",
+      "display_name_en": "Tomato \u2014 healthy",
+      "display_name_hi": null,
+      "release_eligible": true,
+      "output_index": 37
+    }
+  ],
+  "preprocessing": {
+    "exif_transpose": true,
+    "color_mode": "RGB",
+    "resize": {
+      "mode": "letterbox",
+      "width": 224,
+      "height": 224,
+      "interpolation": "bilinear",
+      "rounding": "nearest_half_up",
+      "padding": {
+        "alignment": "center_floor",
+        "rgb": [
+          128,
+          128,
+          128
+        ]
+      }
+    },
+    "dtype": "float32",
+    "layout": "NCHW",
+    "scale_divisor": 255,
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ]
+  },
+  "calibration": {
+    "temperature": 1.1125790221230816,
+    "confidence_threshold": 0.6000000000000001,
+    "margin_threshold": 0.25,
+    "temperature_fit_groups": 995,
+    "threshold_selection_groups": 995,
+    "fallback": null,
+    "seed": 42,
+    "checkpoint_sha256": "d1c31ab378ff193fe7584d0f8a2710357c7e9bb905bce5414b1ded02c461916f",
+    "splits_sha256": "d192673cf51ab4d6132c3b2ff2a27fc341efb0aac2789f1d621fcc5a619f0bde"
+  },
+  "opset": 18,
+  "input_name": "image",
+  "output_name": "logits",
+  "parity": {
+    "provider": "CPUExecutionProvider",
+    "examples": 3,
+    "max_abs_error": 2.47955322265625e-05,
+    "label_agreement": 1.0,
+    "near_threshold_changes": 0,
+    "batches": [
+      {
+        "input": "synthetic_batch_1",
+        "batch_size": 1,
+        "max_abs_error": 2.276897430419922e-05,
+        "label_agreement": 1.0,
+        "near_threshold_changes": 0
+      },
+      {
+        "input": "synthetic_batch_2",
+        "batch_size": 2,
+        "max_abs_error": 2.47955322265625e-05,
+        "label_agreement": 1.0,
+        "near_threshold_changes": 0
+      }
+    ]
+  },
+  "dataset": "plantvillage",
+  "smoke": false,
+  "metrics": {
+    "val": {
+      "samples": 5365,
+      "macro_f1": 0.9819070114670007,
+      "answered": 5326,
+      "coverage": 0.992730661696179,
+      "error_among_answered": 0.008073601201652273,
+      "false_healthy": {
+        "count": 2,
+        "labelled_diseased": 3876,
+        "rate": 0.0005159958720330237,
+        "wilson_95_ci": [
+          0.0001415160863312548,
+          0.0018795610385772441
+        ]
+      }
+    },
+    "test": {
+      "samples": 10438,
+      "macro_f1": 0.989128372191964,
+      "answered": 10406,
+      "coverage": 0.9969342785974324,
+      "error_among_answered": 0.00547760907168941,
+      "false_healthy": {
+        "count": 0,
+        "labelled_diseased": 7641,
+        "rate": 0.0,
+        "wilson_95_ci": [
+          0.0,
+          0.0005024903186529541
+        ]
+      }
+    }
+  },
+  "legacy_labels_sha256_crlf": "c95b5d6270c107e2a2b3366fdd73a85db67a1040034a6647221e3468d3ca33b4",
+  "calibration_sha256": "9b009478f60db577f623c45a1ee30d437f79c4619616dd5578fcff9245d1ba72",
+  "splits_sha256": "d192673cf51ab4d6132c3b2ff2a27fc341efb0aac2789f1d621fcc5a619f0bde",
+  "report_sha256": {
+    "val": "5475543040ed2c3629fcfd2acb3d3c7a04d4a7fbede3aaed783bf9767f6a1ee6",
+    "test": "101541a01947286f4a525244651e3a6e9a155a2ef0efa33de2428493fdbb2ea5"
+  },
+  "download_url": null
+}

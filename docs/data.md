@@ -9,7 +9,7 @@ preparation code reads local data only. It never downloads, trains or publishes.
 | Source | Role | Review before use or redistribution |
 | --- | --- | --- |
 | [PlantVillage](https://huggingface.co/datasets/mohanty/PlantVillage), [paper](https://doi.org/10.3389/fpls.2016.01419) | Color configuration for train, validation and held-out test | Record the exact release, original split list, attribution and applicable image terms. Check the source archive against the mirror. |
-| [PlantDoc](https://github.com/pratikkayal/PlantDoc-Dataset) | Independent external test, including any upstream train folders | Check the repository terms and rights to the original photographs and crops separately. |
+| [PlantDoc](https://github.com/pratikkayal/PlantDoc-Dataset) | Upstream test reserved for independent evaluation | Check the repository terms and rights to the original photographs and crops separately. |
 | [Paddy Doctor](https://paddydoc.github.io/dataset/) | Separate rice evaluation and expansion pool | Identify the labelled release and check its licence, citation and any distribution or competition conditions. |
 | Independent phone photos | Field evaluation only | Obtain consent for the intended use. Use nonidentifying filenames and session IDs, remove location metadata and restrict access. |
 
@@ -25,7 +25,16 @@ The parser also accepts `train/`, `test/` and view folders such as
 segmented copies are present, they share the original leaf group. Supply the
 original leaf table when filenames do not identify physical leaves.
 
-PlantDoc takes label folders, optionally under upstream train or test folders.
+For field fine-tuning, keep separate PlantDoc roots. Prepare only upstream
+`train/` as `plantdoc_train` and only upstream `test/` as `plantdoc`.
+For expansion use `train/<label>/<file>` below a neutral root, or pass a root
+named `train` or `plantdoc_train` containing `<label>/<file>`. For evaluation use
+`test/<label>/<file>` below a neutral root or a separate flat test root such
+as `plantdoc_test/<label>/<file>`. Never combine partitions. Both preparation
+and replay reject opposite-role roots. Keep the reviewed upstream split intact
+when extracting files. Directory names alone cannot prove their origin.
+Supply `--extra-splits` and `--extra-root` when evaluating mixed runs.
+
 Paddy Doctor takes labelled folders such as `train_images/blast/` and
 `train_images/normal/`. Use phone folders of the form
 `session-id/Apple___healthy/photo.png`. Group all photos from the same session
@@ -117,7 +126,8 @@ pipeline grants no release approval.
   groups in an unpartitioned class, reserve one for each split. Keep at least
   one training group if available. Small classes and unequal group sizes can shift
   image ratios. Review empty partitions and exclusions before using a split.
-- Tune only on PlantVillage validation. Keep its test set, PlantDoc, Paddy Doctor
+- Tune only on PlantVillage validation and, for field runs, the validation subset
+  of upstream PlantDoc training. Keep both test sets, Paddy Doctor
   and phone captures separate. Never use external results for training,
   threshold selection or model selection.
 - `manifest.json` contains the seed, source and grouping metadata, label contract,

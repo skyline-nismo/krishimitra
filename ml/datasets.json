@@ -10,9 +10,26 @@
     "default_root": "data/raw/plantvillage"
   },
   "plantdoc": {
-    "enabled": false,
+    "enabled": true,
     "role": "external_test",
-    "layout": "folder_labeled"
+    "upstream_partition": "test",
+    "source": "pratikkayal/PlantDoc-Dataset",
+    "revision": "5467f6012d78d1c446145d5f582da6096f852ae8",
+    "license": "cc-by-4.0",
+    "layout": "folder_labeled",
+    "default_root": "data/raw/plantdoc_test",
+    "label_source": "plantdoc"
+  },
+  "plantdoc_train": {
+    "enabled": true,
+    "role": "train_expansion",
+    "upstream_partition": "train",
+    "source": "pratikkayal/PlantDoc-Dataset",
+    "revision": "5467f6012d78d1c446145d5f582da6096f852ae8",
+    "license": "cc-by-4.0",
+    "layout": "folder_labeled",
+    "default_root": "data/raw/plantdoc_train",
+    "label_source": "plantdoc"
   },
   "mangoleafbd": {
     "enabled": false,
@@ -23,6 +40,8 @@
     "approx_leaves": 1800,
     "layout": "folder_labeled",
     "crop": "mango",
-    "healthy_folders": ["Healthy"]
+    "healthy_folders": [
+      "Healthy"
+    ]
   }
 }

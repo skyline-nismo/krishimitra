@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -31,16 +32,21 @@ from .common import (  # noqa: E402
     read_json,
     read_splits,
     sha256,
+    verify_label_digests,
     write_json,
 )
 from .prepare import (  # noqa: E402
     INVENTORY_FILES,
+    PARTITIONS,
     REGISTRY,
     group_partitions,
     original_stem,
     photo_id,
+    photo_keys,
+    v1_photo_id,
     verify_audit,
     verify_external,
+    verify_extra,
     verify_isolation,
 )
 from .report_import import import_reports  # noqa: E402
@@ -137,6 +143,1067 @@ class PipelineChecks(unittest.TestCase):
         crlf = lf.replace(b"\n", b"\r\n")
         self.assertNotEqual(lf, crlf)
         self.assertEqual(labels_sha256(lf), labels_sha256(crlf))
+
+    def test_digest_verification_single_pass(self):
+        lf = (REPO / LABELS_FILE).read_bytes().replace(b"\r\n", b"\n")
+        labels = json.loads(lf)
+        labels["labels"].reverse()
+        digest = labels_sha256(lf)
+        for expected in (digest, LEGACY_CRLF):
+            config = {"labels_sha256": expected, "labels_sha256_lf": digest}
+            for data in (lf, lf.replace(b"\n", b"\r\n")):
+                self.assertEqual(verify_label_digests(config, data)["labels_sha256"], digest)
+            for data in (
+                lf.replace(b"\n", b"\r\r\n"),
+                lf.replace(b"Apple", b"apple", 1),
+                (json.dumps(labels, indent=2, ensure_ascii=False) + "\n").encode(),
+            ):
+                with self.assertRaises(ValueError):
+                    verify_label_digests(config, data)
+            for key in ("labels_sha256_lf", "labels_sha256_crlf", "legacy_labels_sha256_crlf"):
+                with self.assertRaises(ValueError):
+                    verify_label_digests({**config, key: "0" * 64}, lf)
+
+    def test_plantdoc_aliases(self):
+        self.plant_fixture()
+        primary = self.work / "primary"
+        self.prepare("plantvillage", primary)
+        primary_root, self.root = self.root, self.work / "doc"
+        aliases = (
+            "Apple Scab Leaf",
+            "Apple rust leaf",
+            "Apple leaf",
+            "Blueberry leaf",
+            "Cherry leaf",
+            "Corn Gray leaf spot",
+            "Corn rust leaf",
+            "Corn leaf blight",
+            "grape leaf black rot",
+            "grape leaf",
+            "Peach leaf",
+            "Bell_pepper leaf spot",
+            "Bell_pepper leaf",
+            "Potato leaf early blight",
+            "Potato leaf late blight",
+            "Raspberry leaf",
+            "Soyabean leaf",
+            "Squash Powdery mildew leaf",
+            "Strawberry leaf",
+            "Tomato leaf bacterial spot",
+            "Tomato Early blight leaf",
+            "Tomato leaf late blight",
+            "Tomato mold leaf",
+            "Tomato Septoria leaf spot",
+            "Tomato two spotted spider mites leaf",
+            "Tomato leaf yellow virus",
+            "Tomato leaf mosaic virus",
+            "Tomato leaf",
+        )
+        overlaps = read_json(REPO / LABELS_FILE)["crosswalk"]["overlaps"]
+        expected = {alias: overlaps.get(alias) for alias in aliases}
+        self.assertEqual(sum(index is not None for index in expected.values()), 12)
+        expected.update(
+            {
+                "_Apple_Scab_Leaf_": 0,
+                "Apple__  Scab___Leaf": 0,
+                "__Apple_ rust  leaf_": None,
+                "_Apple___leaf_": None,
+            }
+        )
+        for alias in expected:
+            for _ in range(3):
+                self.image(self.root / alias / f"doc{self.sequence}.png")
+        for role in ("plantdoc", "plantdoc_train"):
+            if role == "plantdoc_train":
+                self.root = self.root.rename(self.work / "train")
+            output = self.work / role
+            self.prepare(
+                role,
+                output,
+                "--training-splits",
+                primary / "splits.json",
+                "--training-root",
+                primary_root,
+            )
+            splits, _ = read_splits(output / "splits.json", self.root)
+            rows = [row for part in PARTITIONS for row in splits[part]]
+            quarantine = read_json(output / "manifest.json")["quarantine"]
+            for alias, index in expected.items():
+                with self.subTest(role=role, alias=alias):
+                    accepted = [
+                        splits["labels"][r["label"]]["class_index"]
+                        for r in rows
+                        if r["source_label"] == alias
+                    ]
+                    self.assertEqual(accepted, [] if index is None else [index] * 3)
+                    self.assertEqual(
+                        sum(r["source_label"] == alias for r in quarantine),
+                        3 if index is None else 0,
+                    )
+
+        # The application parser requires Python 3.14, the ML job uses 3.11.
+        python = (
+            REPO / ".venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+        )
+        if sys.version_info >= (3, 14):  # noqa: UP036 - ML also runs on Python 3.11
+            python = Path(sys.executable)
+        if not python.is_file():
+            self.skipTest("canonical parser comparison requires the application environment")
+        result = subprocess.check_output(
+            [
+                str(python),
+                "-c",
+                (
+                    "import json, sys\n"
+                    "from src.krishimitra.ml.dataset import parse_plantdoc\n"
+                    "print(json.dumps({r['source_label']:r['class_index'] "
+                    "for r in parse_plantdoc(sys.argv[1])}))"
+                ),
+                str(self.root),
+            ],
+            cwd=REPO,
+            text=True,
+        )
+        self.assertEqual(json.loads(result), expected)
+
+    def test_plantdoc_official_holdout(self):
+        base = self.root
+        for part in ("train", "test", "plantdoc", "plantdoc_train", "plantdoc_test"):
+            self.image(base / part / "Apple healthy" / f"{part}.png")
+        for role, forbidden in (
+            ("plantdoc_train", ("test", "plantdoc_test", "plantdoc")),
+            ("plantdoc", ("train", "plantdoc_train")),
+        ):
+            for root in (base, *(base / name for name in forbidden)):
+                with self.subTest(role=role, root=root.name):
+                    self.root = root
+                    output = self.work / "prepared"
+                    result = self.prepare(
+                        role, output, "--training-splits", self.work / "unused", succeeds=False
+                    )
+                    self.assertIn(f"upstream {forbidden[0]} folder", result)
+                    self.assertFalse(output.exists())
+
+    def test_plantdoc_replay(self):
+        self.root = self.work / "train"
+        for i in range(4):
+            self.image(self.root / "Apple healthy" / f"doc{i}.png")
+        output = self.work / "extra"
+        self.prepare("plantdoc_train", output)
+        path, audit_path = output / "splits.json", output / "manifest.json"
+        original, audit = read_json(path), read_json(audit_path)
+        read_splits(path, self.root)
+        for name in ("test", "plantdoc_test", "unverified"):
+            wrong = self.work / name
+            shutil.copytree(self.root, wrong)
+            with self.assertRaisesRegex(ValueError, "upstream test|source folder"):
+                read_splits(path, wrong)
+        for case in ("label", "folder"):
+            splits, manifest = deepcopy(original), deepcopy(audit)
+            manifest["labels_file"] = splits["labels_file"] = "renamed.json"
+            if case == "label":
+                for data in (splits, manifest):
+                    data["labels"][HEALTHY]["class_index"] = 0
+            else:
+                row = splits["train"][0]
+                row["path"] = row["path"].replace("Apple healthy", "Apple rust leaf")
+            write_json(path, splits)
+            write_json(audit_path, {**manifest, "splits_sha256": sha256(path)})
+            with self.assertRaisesRegex(ValueError, "canonical map|source folder"):
+                read_splits(path, self.root)
+
+    def test_cross_inventory_boundaries(self):
+        def inventory(prefix):
+            rows = {"source": {"enabled": True}}
+            for part in PARTITIONS:
+                name = prefix + part
+                path = self.image(self.root / f"{name}.png")
+                rows[part] = [{"sha256": sha256(path), "path": path.name, "group": name}]
+            return rows
+
+        primary, extra = inventory("pv"), inventory("doc")
+        verify_extra(extra, primary)
+        for source in (primary, extra):
+            for part in PARTITIONS:
+                row = source[part][0]
+                renamed = self.work / "renamed.png"
+                shutil.copyfile(self.root / row["path"], renamed)
+                view = self.work / (photo_id(row) + "_flip.jpg")
+                with Image.open(self.root / row["path"]) as image:
+                    image.save(view)
+                self.assertNotEqual(sha256(view), row["sha256"])
+                for conflict in (
+                    row,
+                    {"path": renamed.name, "sha256": sha256(renamed), "group": "different"},
+                    {"path": view.name, "sha256": sha256(view), "group": "different"},
+                    {"path": "other.png", "sha256": "0" * 64, "group": row["group"].upper()},
+                ):
+                    with self.assertRaisesRegex(ValueError, "external test overlaps"):
+                        verify_external([conflict], source)
+                    if source is primary:
+                        for dest in PARTITIONS:
+                            with (
+                                self.subTest(source=part, dest=dest),
+                                self.assertRaisesRegex(ValueError, "extra dataset overlaps"),
+                            ):
+                                verify_extra({**extra, dest: [conflict]}, primary)
+
+    def test_capture_and_augmentation_ids(self):
+        def pool(name, group):
+            row = {"path": name, "sha256": group * 64, "group": group}
+            if name.startswith("raw/color/"):
+                row.update(grouping="leaf_map", source_label=HEALTHY)
+            row["source_photo_id"] = photo_id(row)
+            self.assertIn(("photo", row["source_photo_id"]), photo_keys(row, photo_id(row)))
+            return {"source": {"enabled": True}, "train": [row], "val": [], "test": []}
+
+        first = f"raw/color/{HEALTHY}/01234567-89ab-cdef-0123-456789abcdef___"
+        second = f"raw/color/{HEALTHY}/abcdef01-89ab-cdef-0123-456789abcdef___"
+        for left, right in (
+            ("leaf.jpg", "leaf_flip.jpg"),
+            ("leaf.jpg", "leaf___flip.jpg"),
+            ("leaf.jpg", "leaf___flip___rot_90_deg_2.png"),
+            ("leaf.jpg", "leaf___flip___rot_90__deg_2.JPG"),
+            ("leaf___crop_1.jpg", "leaf___flip.jpg"),
+            ("IMG_1234.jpg", "IMG_1234___flip.jpg"),
+            ("IMG_1234.jpg", "IMG_1234___flip__horizontal.JPG"),
+            ("IMG_1234.jpg", "IMG_1234___rot_90_deg_2.jpg"),
+            ("id7.jpg", "id7___flip.jpg"),
+            (first + "leaf.jpg", first + "leaf_flip.jpg"),
+            (first + "leaf.jpg", first + "another.jpg"),
+            (first + "leaf.jpg", "Apple healthy/" + Path(first).name + "other.jpg"),
+            (first + "leaf.jpg", first + "flip.JPG"),
+            (
+                "raw/color/apple/abcdef0123456789___left.jpg",
+                "raw/color/apple/abcdef0123456789___right.jpg",
+            ),
+        ):
+            primary, extra = pool(left, "a"), pool(right, "b")
+            for stored in (True, False):
+                if not stored:
+                    for data in (primary, extra):
+                        del data["train"][0]["source_photo_id"]
+                with self.subTest(left=left, right=right, stored=stored):
+                    with self.assertRaisesRegex(ValueError, "extra dataset overlaps"):
+                        verify_extra(extra, primary)
+                    with self.assertRaisesRegex(ValueError, "external test overlaps"):
+                        verify_external(extra["train"], primary)
+        for left, right in (
+            ("IMG_1234.jpg", "IMG_5678.jpg"),
+            ("20260105___rose.jpg", "20260611___rose.jpg"),
+            ("IMG_1234___rose.jpg", "IMG_1234___apple.jpg"),
+            ("north___leaf.jpg", "south___leaf.jpg"),
+            (first + "leaf.jpg", second + "leaf.jpg"),
+        ):
+            with self.subTest(left=left, right=right):
+                primary, extra = pool(left, "a"), pool(right, "b")
+                verify_extra(extra, primary)
+                verify_external(extra["train"], primary)
+
+    def mixed_args(self):
+        self.plant_fixture()
+        primary = self.work / "primary"
+        self.prepare("plantvillage", primary)
+        primary_root, self.root = self.root, self.work / "plantdoc_train"
+        for i in range(5):
+            self.image(self.root / "Apple healthy" / f"field{i}.png")
+        extra = self.work / "extra"
+        self.prepare("plantdoc_train", extra)
+        return SimpleNamespace(
+            splits=primary / "splits.json",
+            root=primary_root,
+            extra_splits=extra / "splits.json",
+            extra_root=self.root,
+            model="cnn",
+            out_dir=self.work / "run",
+            resume=None,
+            smoke=False,
+            device="cpu",
+            amp=False,
+            no_pretrained=False,
+            seed=42,
+            num_workers=0,
+            freeze_backbone_epochs=0,
+            patience=5,
+            lr=0.001,
+            epochs=2,
+            batch_size=32,
+            epoch_samples=1,
+            augment_profile="field",
+            label_smoothing=0.1,
+            weight_decay=0.02,
+            cosine_lr=True,
+            extra_fraction=0.4,
+            extra_val_weight=0.6,
+        )
+
+    def test_mixed_resume_and_counts(self):
+        import torch
+
+        from . import train
+
+        torch.set_num_threads(2)
+        args = self.mixed_args()
+        initial = self.work / "initial"
+        args.epochs = 1
+        with patch.object(args, "out_dir", initial):
+            train.train(args)
+        args.epochs = 2
+        args.amp = True
+        args.patience = 7
+        args.init_from = initial / "best.pt"
+        sampled = []
+        original = train.WeightedRandomSampler.__iter__
+        publish = train.publish_generation
+
+        def capture(sampler):
+            sampled.append(list(original(sampler)))
+            return iter(sampled[-1])
+
+        def snapshot(root, state, best, previous):
+            hashes = publish(root, state, best, previous)
+            if not restart.exists():
+                shutil.copytree(root, restart)
+            return hashes
+
+        for batch, requested, effective in (
+            (32, 1, 2),
+            (32, 32, 32),
+            (32, 33, 34),
+            (32, 65, 66),
+            (64, 33, 33),
+            (64, 65, 66),
+            (64, 1, 2),
+        ):
+            with self.subTest(batch=batch, requested=requested):
+                sampled.clear()
+                args.batch_size = batch
+                args.cosine_lr = (batch, requested) != (64, 1)
+                args.epoch_samples = requested
+                args.out_dir = self.work / f"run{batch}-{requested}"
+                restart = self.work / f"restart{batch}-{requested}"
+                with (
+                    patch.object(args, "extra_splits", None),
+                    patch.object(args, "extra_root", None),
+                    self.assertRaisesRegex(ValueError, "epoch-samples"),
+                ):
+                    train.train(args)
+                with (
+                    patch.object(train.WeightedRandomSampler, "__iter__", capture),
+                    patch.object(train, "publish_generation", snapshot),
+                ):
+                    train.train(args)
+                    resumed = SimpleNamespace(**vars(args))
+                    resumed.out_dir = restart
+                    resumed.resume = restart / "last.pt"
+                    resumed.init_from = None
+                    if requested == 1:
+                        self.check_resume_guards(resumed)
+                    train.train(resumed)
+                self.assertEqual(list(map(len, sampled)), [effective] * 3)
+                self.assertEqual(sampled[-1], sampled[-2])
+                config = read_json(restart / "run_config.json")
+                self.assertEqual(config["requested_epoch_samples"], requested)
+                self.assertEqual(config["effective_epoch_samples"], effective)
+                self.assertEqual(config["init_from_checkpoint_sha256"], sha256(args.init_from))
+                self.assertEqual(config, read_json(args.out_dir / "run_config.json"))
+                self.assertEqual(
+                    read_json(restart / "history.json"), read_json(args.out_dir / "history.json")
+                )
+                full, resumed_state = (
+                    train.load_checkpoint(root / "last.pt") for root in (args.out_dir, restart)
+                )
+                for key in ("model_state", "optimizer_state", "scheduler_state", "history"):
+                    torch.testing.assert_close(full[key], resumed_state[key], rtol=0, atol=0)
+
+    def check_resume_guards(self, args):
+        import torch
+
+        from .train import train
+
+        for change in (
+            {"extra_splits": None, "extra_root": None, "epoch_samples": None},
+            {"augment_profile": "default"},
+            {"label_smoothing": 0.0},
+            {"weight_decay": 0.01},
+            {"cosine_lr": not args.cosine_lr},
+            {"epochs": 3},
+            {"epochs": 25},
+            {"patience": 5},
+            {"device": "auto"},
+            {"amp": False},
+            {"num_workers": 1},
+            {"no_pretrained": True},
+            {"extra_fraction": 0.35},
+            {"extra_val_weight": 0.5},
+            {"epoch_samples": 2},
+        ):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "configuration"):
+                train(SimpleNamespace(**{**vars(args), **change}))
+        if not args.cosine_lr:
+            return
+        checkpoint = args.resume.read_bytes()
+        state = torch.load(args.resume, map_location="cpu", weights_only=True)
+        for saved in (None, {**state["scheduler_state"], "T_max": 3}):
+            torch.save({**state, "scheduler_state": saved}, args.resume)
+            with self.assertRaisesRegex(ValueError, "scheduler"):
+                train(args)
+        args.resume.write_bytes(checkpoint)
+
+    def test_resume_output_protection(self):
+        from .train import resume_state, train
+
+        args = self.mixed_args()
+        args.epochs = 1
+        train(args)
+        args.resume = args.out_dir / "last.pt"
+        other = self.work / "other"
+        other.mkdir()
+        (other / "keep.txt").write_bytes(b"unchanged")
+        with self.assertRaisesRegex(ValueError, "last.pt"):
+            resume_state(SimpleNamespace(out_dir=other, resume=other / "last.pt"))
+        self.assertEqual(
+            {p.name: p.read_bytes() for p in other.iterdir()}, {"keep.txt": b"unchanged"}
+        )
+        unrelated = self.work / "unrelated"
+        shutil.copytree(args.out_dir, unrelated)
+        before = {p.name: p.read_bytes() for p in unrelated.iterdir()}
+        with (
+            patch.object(args, "out_dir", unrelated),
+            self.assertRaisesRegex(ValueError, "last.pt"),
+        ):
+            train(args)
+        self.assertEqual({p.name: p.read_bytes() for p in unrelated.iterdir()}, before)
+        best = args.out_dir / "best.pt"
+        best.unlink()
+        with self.assertRaisesRegex(ValueError, "missing best.pt"):
+            train(args)
+        best.write_bytes(args.resume.read_bytes())
+        replaced = {p.name: p.read_bytes() for p in args.out_dir.iterdir()}
+        with self.assertRaisesRegex(ValueError, "best.pt differs"):
+            train(args)
+        self.assertEqual({p.name: p.read_bytes() for p in args.out_dir.iterdir()}, replaced)
+        best.write_bytes(before["best.pt"])
+        for name in before:
+            path = args.out_dir / name
+            link = self.work / name
+            link.hardlink_to(path)
+            with self.assertRaisesRegex(ValueError, "linked"):
+                train(args)
+            self.assertEqual(link.read_bytes(), before[name])
+            link.unlink()
+        history = args.out_dir / "history.json"
+        target = self.work / "original.json"
+        history.rename(target)
+        try:
+            history.symlink_to(target)
+        except OSError as error:
+            if getattr(error, "winerror", None) != 1314:
+                raise
+            # Windows without symlink privilege still exercises the lstat rejection.
+            print("Live file symlink unavailable (Windows 1314), exercising simulated lstat")
+            history.write_bytes(before["history.json"])
+            lstat = Path.lstat
+
+            def linked(path):
+                return SimpleNamespace(st_mode=stat.S_IFLNK) if path == history else lstat(path)
+
+            with patch.object(Path, "lstat", linked), self.assertRaisesRegex(ValueError, "linked"):
+                train(args)
+            history.unlink()
+        else:
+            with self.assertRaisesRegex(ValueError, "linked"):
+                train(args)
+            self.assertEqual(target.read_bytes(), before["history.json"])
+            history.unlink()
+        target.rename(history)
+        lstat = Path.lstat
+
+        def reparse(path):
+            if path == history:
+                return SimpleNamespace(
+                    st_mode=stat.S_IFREG, st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT
+                )
+            return lstat(path)
+
+        with patch.object(Path, "lstat", reparse), self.assertRaisesRegex(ValueError, "linked"):
+            train(args)
+        self.assertEqual({p.name: p.read_bytes() for p in args.out_dir.iterdir()}, before)
+
+    def test_resume_linked_parent(self):
+        from .train import resume_state
+
+        parent = self.work / "parent"
+        (parent / "run").mkdir(parents=True)
+        link = self.work / "linked"
+        try:
+            link.symlink_to(parent, target_is_directory=True)
+            kind = "symlink"
+        except OSError as error:
+            if sys.platform != "win32":
+                self.skipTest(f"directory symlinks unavailable (errno {error.errno})")
+            import _winapi
+
+            try:
+                _winapi.CreateJunction(str(parent), str(link))
+                kind = "junction"
+            except (AttributeError, OSError) as junction_error:
+                self.skipTest(f"Windows links unavailable ({type(junction_error).__name__})")
+        root = link / "run"
+        with self.assertRaisesRegex(ValueError, "linked"):
+            resume_state(SimpleNamespace(resume=root / "last.pt", out_dir=root))
+        print(f"Rejected live parent directory {kind}")
+
+    def test_generation_recovery(self):
+        import torch
+
+        from . import train
+
+        torch.set_num_threads(2)
+        args = self.mixed_args()
+        args.epochs = 3
+        prior = self.work / "prior"
+        publish = train.publish_generation
+
+        def capture(root, state, best, previous):
+            if state["epoch"] == 2 and args.resume is not None:
+                # Exercise all four targets even if the fixture's validation score ties.
+                return publish(root, state, state, previous)
+            hashes = publish(root, state, best, previous)
+            if state["epoch"] == 1:
+                shutil.copytree(root, prior)
+            return hashes
+
+        with patch.object(train, "publish_generation", capture):
+            train.train(args)
+        before = train.artifact_hashes(prior)
+        stage = train.stage_file
+        replace = train.replace_artifact
+
+        def interrupted_stage(directory, name, value):
+            if name == failure:
+                (directory / name).write_bytes(b"partial")
+                raise OSError("staging interrupted")
+            return stage(directory, name, value)
+
+        def interrupted_replace(root, name, source, destination):
+            result = replace(root, name, source, destination)
+            if name == failure:
+                raise OSError("publish interrupted")
+            return result
+
+        for staging, failure in [(True, "history.json"), (True, "commit.json")] + [
+            (False, name) for name in train.ARTIFACTS
+        ]:
+            with self.subTest(failure=failure, staging=staging):
+                root = self.work / (("stage-" if staging else "publish-") + failure)
+                shutil.copytree(prior, root)
+                sentinel = root / "unrelated.txt"
+                sentinel.write_bytes(b"unrelated")
+                args.out_dir, args.resume = root, root / "last.pt"
+                fault = (
+                    patch.object(train, "stage_file", interrupted_stage)
+                    if staging
+                    else patch.object(train, "replace_artifact", interrupted_replace)
+                )
+                with (
+                    patch.object(train, "publish_generation", capture),
+                    fault,
+                    self.assertRaisesRegex(OSError, "interrupted"),
+                ):
+                    train.train(args)
+                if staging:
+                    self.assertEqual(train.artifact_hashes(root), before)
+                    self.assertFalse((root / train.PENDING).exists())
+                    expected = before
+                else:
+                    pending = root / train.PENDING
+                    expected = read_json(pending / "commit.json")["updated"]
+                    if failure == "best.pt":
+                        partial = train.artifact_hashes(root)
+                        staged_last = pending / "last.pt"
+                        intact = staged_last.read_bytes()
+                        staged_last.write_bytes(b"damaged")
+                        with self.assertRaisesRegex(ValueError, "unrecoverable"):
+                            train.resume_state(args)
+                        self.assertEqual(train.artifact_hashes(root), partial)
+                        staged_last.write_bytes(intact)
+                        for path in (
+                            pending / "commit.json",
+                            pending / "last.pt",
+                            root / "best.pt",
+                        ):
+                            alias = self.work / "linked"
+                            alias.hardlink_to(path)
+                            with self.assertRaisesRegex(ValueError, "linked"):
+                                train.resume_state(args)
+                            alias.unlink()
+                state, hashes = train.resume_state(args)
+                self.assertEqual(hashes, expected)
+                self.assertEqual(state["epoch"], 1 if staging else 2)
+                self.assertFalse((root / train.PENDING).exists())
+                train.train(args)
+                self.assertEqual(train.load_checkpoint(args.resume)["epoch"], 3)
+                self.assertEqual(sentinel.read_bytes(), b"unrelated")
+
+    def test_pending_successor_and_fallback(self):
+        import torch
+
+        from . import train
+
+        torch.set_num_threads(2)
+        args = self.mixed_args()
+        args.epochs = 7
+        args.patience = 10
+        template = args.out_dir
+        publish = train.publish_generation
+
+        def interrupt(root, state, best, previous):
+            if state["epoch"] != 6:
+                return publish(root, state, best, previous)
+            old = train.load_checkpoint(root / "last.pt")
+            with patch.object(train, "replace_artifact", side_effect=OSError("before replace")):
+                publish(root, state, old["best"], previous)
+
+        with (
+            patch.object(train, "publish_generation", interrupt),
+            self.assertRaisesRegex(OSError, "before replace"),
+        ):
+            train.train(args)
+        before = train.artifact_hashes(template)
+        self.assertFalse((template / train.PENDING / "best.pt").exists())
+
+        def fixture(name):
+            root = shutil.copytree(template, self.work / ("fixture-" + name))
+            args.out_dir, args.resume = root, root / "last.pt"
+            return root, root / train.PENDING
+
+        for case in ("rollback", "skip", "config", "history", "run", "predecessor"):
+            with self.subTest(case=case):
+                root, pending = fixture(case)
+                marker = read_json(pending / "commit.json")
+                self.assertEqual(marker["previous"], before)
+                state = train.load_checkpoint(pending / "last.pt")
+                if case == "rollback":
+                    state["epoch"], state["history"] = 3, state["history"][:3]
+                elif case == "skip":
+                    state["epoch"] = 7
+                    state["history"].append({**state["history"][-1], "epoch": 7})
+                elif case == "config":
+                    state["config"]["patience"] += 1
+                elif case == "history":
+                    state["history"][4]["train_loss"] += 1.0
+                elif case == "run":
+                    state["run_id"] = "0" * 32
+                else:
+                    marker["predecessor"]["last_sha256"] = "0" * 64
+                torch.save(state, pending / "last.pt")
+                write_json(pending / "history.json", state["history"])
+                write_json(
+                    pending / "run_config.json",
+                    {**state["config"], "best_sha256": state["best_sha256"]},
+                )
+                for name in ("last.pt", "history.json", "run_config.json"):
+                    marker["updated"][name] = sha256(pending / name)
+                write_json(pending / "commit.json", marker)
+                with self.assertRaisesRegex(ValueError, "successor|generation"):
+                    train.resume_state(args)
+                self.assertEqual(train.artifact_hashes(root), before)
+                self.assertTrue(pending.exists())
+
+        for case in ("missing", "corrupt", "both"):
+            with self.subTest(case=case):
+                root, pending = fixture(case)
+                if case == "missing":
+                    (pending / "last.pt").unlink()
+                else:
+                    (pending / "last.pt").write_bytes(b"damaged")
+                evidence = {p.name: p.read_bytes() for p in pending.iterdir()}
+                if case == "both":
+                    (root / "history.json").write_bytes(b"damaged")
+                    damaged = train.artifact_hashes(root)
+                    with self.assertRaisesRegex(ValueError, "unrecoverable"):
+                        train.resume_state(args)
+                    self.assertEqual(train.artifact_hashes(root), damaged)
+                    self.assertTrue(pending.exists())
+                else:
+                    state, hashes = train.resume_state(args)
+                    self.assertEqual((state["epoch"], hashes), (5, before))
+                    self.assertEqual(train.artifact_hashes(root), before)
+                    self.assertFalse(pending.exists())
+                    (saved,) = root.glob(".quarantine-*")
+                    self.assertEqual({p.name: p.read_bytes() for p in saved.iterdir()}, evidence)
+                    self.assertEqual(train.resume_state(args)[1], before)
+
+        replace = train.replace_artifact
+        for case in ("destination", "identity", "staging", "after"):
+            with self.subTest(case=case):
+                root, pending = fixture(case)
+                path = (pending if case == "staging" else root) / "history.json"
+
+                substitute = path.read_bytes() if case == "identity" else b"substitute"
+
+                def inject(
+                    directory,
+                    name,
+                    source,
+                    destination,
+                    case=case,
+                    path=path,
+                    substitute=substitute,
+                ):
+                    if name == "history.json" and case != "after":
+                        temp = directory / "substitute"
+                        temp.write_bytes(substitute)
+                        temp.replace(path)
+                    replace(directory, name, source, destination)
+                    if name == "last.pt" and case == "after":
+                        path.write_bytes(b"substitute")
+
+                with (
+                    patch.object(train, "replace_artifact", inject),
+                    self.assertRaisesRegex(ValueError, "replacement|published generation"),
+                ):
+                    train.resume_state(args)
+                self.assertEqual(path.read_bytes(), substitute)
+                self.assertTrue(pending.exists())
+
+        root, pending = fixture("unchanged-best")
+        with train.run_lock(root), self.assertRaisesRegex(ValueError, "locked"):
+            train.resume_state(args)
+        self.assertEqual(train.artifact_hashes(root), before)
+        state, hashes = train.resume_state(args)
+        self.assertEqual(state["epoch"], 6)
+        self.assertEqual(hashes["best.pt"], before["best.pt"])
+        self.assertFalse(pending.exists())
+        train.train(args)
+        self.assertEqual(train.load_checkpoint(args.resume)["epoch"], 7)
+
+    def test_checkpoint_snapshot(self):
+        from io import BytesIO
+
+        import torch
+
+        from . import train
+        from .evaluate import evaluate
+
+        torch.set_num_threads(2)
+        args = self.mixed_args()
+        args.epochs = 1
+        train.train(args)
+        source = args.out_dir / "best.pt"
+        linked = self.work / "linked.pt"
+        linked.hardlink_to(source)
+        with self.assertRaisesRegex(ValueError, "hard-linked"):
+            train.checkpoint_snapshot(linked)
+        linked.unlink()
+        original_load = torch.load
+
+        def exercise(path, action):
+            original = path.read_bytes()
+            expected = sha256(path)
+            swapped = False
+
+            def swap(stream, **kwargs):
+                nonlocal swapped
+                self.assertIsInstance(stream, BytesIO)
+                if stream.getvalue() == original:
+                    self.assertFalse(swapped)
+                    replacement = self.work / "replacement"
+                    replacement.write_bytes(b"replacement")
+                    replacement.replace(path)
+                    swapped = True
+                return original_load(stream, **kwargs)
+
+            with patch.object(torch, "load", swap):
+                actual = action()
+            self.assertTrue(swapped)
+            self.assertEqual(actual, expected)
+            self.assertNotEqual(sha256(path), expected)
+
+        child = self.work / "child"
+        args.init_from = shutil.copyfile(source, self.work / "init.pt")
+
+        def initialize():
+            with patch.object(args, "out_dir", child):
+                train.train(args)
+            return read_json(child / "run_config.json")["init_from_checkpoint_sha256"]
+
+        exercise(args.init_from, initialize)
+        options = SimpleNamespace(
+            splits=args.splits,
+            root=args.root,
+            training_splits=None,
+            extra_splits=args.extra_splits,
+            extra_root=args.extra_root,
+            checkpoint=shutil.copyfile(source, self.work / "eval.pt"),
+            calibration=None,
+            split="val",
+            out_dir=self.work / "eval",
+        )
+
+        def validate():
+            evaluate(options)
+            return read_json(options.out_dir / "eval_val.json")["checkpoint_sha256"]
+
+        exercise(options.checkpoint, validate)
+        args.init_from = None
+        args.resume = args.out_dir / "last.pt"
+        exercise(args.resume, lambda: train.resume_state(args)[1]["last.pt"])
+
+    def test_mixed_evaluation_inventory(self):
+        import torch
+
+        from .evaluate import evaluate
+        from .train import load_checkpoint, train, verify_ancestry
+
+        args = self.mixed_args()
+        args.epochs = 1
+        with (
+            patch.object(args, "extra_splits", args.splits),
+            patch.object(args, "extra_root", args.root),
+            self.assertRaisesRegex(ValueError, "extra dataset overlaps"),
+        ):
+            train(args)
+        self.assertFalse(args.out_dir.exists())
+        train(args)
+        args.init_from = args.out_dir / "best.pt"
+        args.out_dir = self.work / "child"
+        with (
+            patch.object(args, "extra_splits", None),
+            patch.object(args, "extra_root", None),
+            patch.object(args, "epoch_samples", None),
+            self.assertRaisesRegex(ValueError, "inherited extra inventory"),
+        ):
+            train(args)
+        self.assertFalse(args.out_dir.exists())
+        parent = load_checkpoint(args.init_from)
+        for key in ("train_val_sha256", "extra_train_val_sha256", "extra_splits_sha256"):
+            changed = deepcopy(parent)
+            changed["config"][key] = "0" * 64
+            other = self.work / "different.pt"
+            torch.save(changed, other)
+            with (
+                patch.object(args, "init_from", other),
+                self.assertRaisesRegex(ValueError, "inventory"),
+            ):
+                train(args)
+            self.assertFalse(args.out_dir.exists())
+        train(args)
+        args.init_from = args.out_dir / "last.pt"
+        args.out_dir = self.work / "grandchild"
+        train(args)
+        config = read_json(args.out_dir / "run_config.json")
+        self.assertEqual(len(config["inherited_inventories"]), 2)
+        for record in config["inherited_inventories"]:
+            self.assertEqual(record["extra_train_val_sha256"], config["extra_train_val_sha256"])
+        options = SimpleNamespace(
+            splits=args.splits,
+            root=args.root,
+            training_splits=None,
+            checkpoint=args.out_dir / "best.pt",
+            calibration=None,
+            split="val",
+            out_dir=self.work / "eval",
+        )
+        with self.assertRaisesRegex(ValueError, "requires --extra-splits"):
+            evaluate(options)
+        options.extra_splits = args.splits
+        options.extra_root = args.root
+        with self.assertRaisesRegex(ValueError, "extra inventory differs"):
+            evaluate(options)
+        options.extra_splits = args.extra_splits
+        options.extra_root = args.extra_root
+        original = load_checkpoint(options.checkpoint)
+        for ancestor in original["config"]["inherited_inventories"]:
+            with self.assertRaisesRegex(ValueError, "checkpoint chain"):
+                verify_ancestry(original["config"], ancestor["checkpoint_sha256"])
+        rejected = self.work / "rejected"
+        for case in ("mismatch", "dropped", "cycle", "null", "removed"):
+            with self.subTest(case=case):
+                changed = deepcopy(original)
+                cfg = changed["config"]
+                first, second = cfg["inherited_inventories"]
+                keys = ("extra_dataset", "extra_train_val_sha256", "extra_splits_sha256")
+                if case == "mismatch":
+                    first["extra_train_val_sha256"] = "f" * 64
+                elif case == "dropped":
+                    second.update(dict.fromkeys(keys))
+                elif case == "cycle":
+                    second["checkpoint_sha256"] = first["checkpoint_sha256"]
+                    cfg["init_from_checkpoint_sha256"] = first["checkpoint_sha256"]
+                else:
+                    cfg.update(
+                        inherited_inventories=[],
+                        init_from_checkpoint_sha256=None,
+                        requested_epoch_samples=65,
+                        effective_epoch_samples=66,
+                    )
+                    for key in keys:
+                        if case == "removed":
+                            del cfg[key]
+                        else:
+                            cfg[key] = None
+                torch.save(changed, other)
+                with (
+                    patch.object(args, "out_dir", rejected),
+                    patch.object(args, "init_from", other),
+                    self.assertRaisesRegex(ValueError, "inventory|checkpoint chain"),
+                ):
+                    train(args)
+                with (
+                    patch.object(options, "checkpoint", other),
+                    patch.object(
+                        options,
+                        "extra_splits",
+                        args.extra_splits if cfg.get("extra_dataset") else None,
+                    ),
+                    self.assertRaisesRegex(ValueError, "inventory|checkpoint chain"),
+                ):
+                    evaluate(options)
+                self.assertFalse(rejected.exists())
+                self.assertFalse(options.out_dir.exists())
+        evaluate(options)
+        extra, _ = read_splits(args.extra_splits, args.extra_root)
+        self.root = self.work / "external"
+        options.root = self.root
+        options.split = "test"
+        options.training_splits, options.training_root = args.splits, args.root
+        options.splits = self.work / "ext/splits.json"
+        copied = self.image(self.root / "Apple healthy/renamed.png")
+        for part in (*PARTITIONS, "transformed"):
+            if part == "transformed":
+                source = extra["train"][0]
+                copied = copied.rename(copied.with_name(photo_id(source) + "___flip.jpg"))
+                with Image.open(args.extra_root / source["path"]) as image:
+                    image.transpose(Image.Transpose.FLIP_LEFT_RIGHT).save(copied)
+                self.assertNotEqual(sha256(copied), source["sha256"])
+            else:
+                shutil.copyfile(args.extra_root / extra[part][0]["path"], copied)
+            self.prepare(
+                "plantdoc",
+                options.splits.parent,
+                "--training-splits",
+                args.splits,
+                "--training-root",
+                args.root,
+                "--overwrite",
+            )
+            with self.assertRaisesRegex(ValueError, "external test overlaps"):
+                evaluate(options)
+            self.assertFalse((options.out_dir / "eval_test.json").exists())
+        self.image(copied.rename(copied.with_name("independent.png")))
+        self.prepare(
+            "plantdoc",
+            options.splits.parent,
+            "--training-splits",
+            args.splits,
+            "--training-root",
+            args.root,
+            "--overwrite",
+        )
+        evaluate(options)
+        self.assertTrue((options.out_dir / "eval_test.json").is_file())
+
+    def test_legacy_single_dataset_evaluation(self):
+        import torch
+
+        from .evaluate import evaluate
+        from .train import data_fingerprint, train
+
+        args = self.mixed_args()
+        splits = read_json(args.splits)
+        audit_path = args.splits.with_name("manifest.json")
+        audit = read_json(audit_path)
+        for part in PARTITIONS:
+            for row in splits[part]:
+                row["source_photo_id"] = v1_photo_id(row)
+                self.assertEqual(
+                    row["source_photo_id"], Path(row["path"]).stem.split("___")[-1].lower()
+                )
+        fingerprint = data_fingerprint(splits)
+        write_json(args.splits, splits)
+        write_json(audit_path, {**audit, "splits_sha256": sha256(args.splits)})
+        mixed = SimpleNamespace(**vars(args))
+        args.extra_splits = args.extra_root = args.epoch_samples = None
+        args.augment_profile, args.label_smoothing, args.weight_decay = "default", 0.0, 0.01
+        args.extra_fraction, args.extra_val_weight = 0.35, 0.5
+        args.cosine_lr, args.epochs = False, 1
+        train(args)
+        args.resume = args.out_dir / "last.pt"
+        state = torch.load(args.resume, map_location="cpu", weights_only=True)
+        config = state["config"]
+        self.assertEqual(config["train_val_sha256"], fingerprint)
+        for key in (
+            "extra_fraction",
+            "extra_val_weight",
+            "requested_epoch_samples",
+            "effective_epoch_samples",
+        ):
+            self.assertNotIn(key, config)
+        for key in (
+            "no_pretrained",
+            "requested_epochs",
+            "requested_device",
+            "requested_amp",
+            "inherited_inventories",
+            "augment_profile",
+            "label_smoothing",
+            "weight_decay",
+            "cosine_lr",
+            "init_from_checkpoint_sha256",
+            "extra_dataset",
+            "extra_train_val_sha256",
+            "extra_splits_sha256",
+        ):
+            del config[key]
+        state.pop("scheduler_state")
+        torch.save(state, args.resume)
+        write_json(args.out_dir / "run_config.json", config)
+        options = SimpleNamespace(
+            splits=args.splits,
+            root=args.root,
+            training_splits=None,
+            checkpoint=args.resume,
+            calibration=None,
+            split="val",
+            out_dir=self.work / "eval",
+        )
+        evaluate(options)
+        options.split = "test"
+        evaluate(options)
+        mixed.init_from = args.resume
+        mixed.out_dir = self.work / "from-legacy"
+        mixed.epochs = 1
+        train(mixed)
+        chain = read_json(mixed.out_dir / "run_config.json")["inherited_inventories"]
+        self.assertEqual(chain[0]["train_val_sha256"], config["train_val_sha256"])
+        self.assertIsNone(chain[0]["extra_train_val_sha256"])
+        row = splits["train"][0]
+        view = {"path": photo_id(row) + "_flip.jpg", "sha256": "0" * 64, "group": "other"}
+        with self.assertRaisesRegex(ValueError, "external test overlaps"):
+            verify_external([view], splits)
+        with self.assertRaisesRegex(ValueError, "extra dataset overlaps"):
+            verify_extra(
+                {"source": {"enabled": True}, "train": [view], "val": [], "test": []}, splits
+            )
+        mixed.out_dir, options.out_dir = self.work / "bad-init", self.work / "bad-eval"
+        options.split = "val"
+        for key, value, reason in (
+            ("source_photo_id", photo_id(row), "invalid split row"),
+            ("sha256", "0" * 64, "trusted preparation inventory"),
+            ("source_label", "wrong", "split counts differ"),
+        ):
+            changed = deepcopy(splits)
+            changed["train"][0][key] = value
+            write_json(args.splits, changed)
+            write_json(audit_path, {**audit, "splits_sha256": sha256(args.splits)})
+            with self.assertRaisesRegex(ValueError, reason):
+                train(mixed)
+            with self.assertRaisesRegex(ValueError, reason):
+                evaluate(options)
+            self.assertFalse(mixed.out_dir.exists())
+            self.assertFalse(options.out_dir.exists())
 
     def test_legacy_checkpoint_labels(self):
         import torch
@@ -236,7 +1303,7 @@ class PipelineChecks(unittest.TestCase):
             label = DISEASE if stem in {"cameraB", "cameraD", "cameraI"} else HEALTHY
             if stem == "cameraE":
                 label = "Tomato___healthy"
-            name = f"raw/color/{label}/{part}___{stem}.png"
+            name = f"raw/color/{label}/id-{self.sequence}___{stem}.png"
             self.image(self.root / name)
             namespace = "Apple_Frogeye Spot" if stem == "cameraD" else label
             mapping[stem] = [f"{namespace}:::{leaf_id}"]
@@ -476,7 +1543,7 @@ class PipelineChecks(unittest.TestCase):
         self.assertIn("external test overlaps", self.prepare(*args, succeeds=False))
         self.image(copied)
         self.prepare(*args)
-        external, _ = read_splits(output / "splits.json")
+        external, _ = read_splits(output / "splits.json", self.root)
         for key in ("group", "sha256"):
             external_row = {**external["test"][0], key: training["val"][0][key]}
             with self.assertRaisesRegex(ValueError, "external test overlaps"):
@@ -630,6 +1697,14 @@ class PipelineChecks(unittest.TestCase):
     def test_model_card_eof(self):
         card = (REPO / "docs/model-card.md").read_text(encoding="utf-8")
         self.assertEqual(card, card.rstrip() + "\n")
+        registry = read_json(REGISTRY)
+        for key in ("plantdoc_train", "plantdoc"):
+            entry = registry[key]
+            self.assertIn(
+                f"| `{key}` | `{entry['role']}` | `{entry['upstream_partition']}` |", card
+            )
+        self.assertIn(f"`{LABELS_FILE}`", card)
+        self.assertNotIn("`label_map`", card)
 
     def test_plantvillage_split_audit(self):
         self.plant_fixture(edge_cases=True)
@@ -767,12 +1842,17 @@ class PipelineChecks(unittest.TestCase):
                     alias.hardlink_to(protected)
                     setattr(options, output, alias)
                     before = protected.read_bytes()
-                    with self.assertRaisesRegex(ValueError, "distinct paths"):
-                        export(options)
-                    del options.splits
-                    with self.assertRaisesRegex(ValueError, "distinct paths"):
-                        export(options)
-                    self.assertEqual(before, protected.read_bytes())
+                    # Checkpoint links fail on load, before export inspects its output paths.
+                    reason = "hard-linked" if protected == checkpoint else "distinct paths"
+                    try:
+                        with self.assertRaisesRegex(ValueError, reason):
+                            export(options)
+                        del options.splits
+                        with self.assertRaisesRegex(ValueError, reason):
+                            export(options)
+                        self.assertEqual(before, protected.read_bytes())
+                    finally:
+                        alias.unlink()
 
     def test_existing_manifest_types(self):
         from . import report_import
@@ -1016,7 +2096,7 @@ class PipelineChecks(unittest.TestCase):
         disease = "Tomato___Early_blight"
         self.plant_fixture(labels=(DISEASE, HEALTHY, cherry + "healthy", disease))
         for part in ("train", "test"):
-            name = f"raw/color/Tomato___healthy/{part}___collision.png"
+            name = f"raw/color/Tomato___healthy/id-{self.sequence}___collision.png"
             self.image(self.root / name)
             with (self.root / f"splits/color_{part}.txt").open("a", encoding="utf-8") as stream:
                 stream.write("\n" + name)
@@ -1070,8 +2150,17 @@ class PipelineChecks(unittest.TestCase):
                     "--amp",
                 )
                 if model == "cnn":
-                    self.command("train", *options, "--epochs", 1)
-                    self.command("train", *options, "--epochs", 2, "--resume", run / "last.pt")
+                    self.command("train", *options, "--epochs", 2)
+                    result = self.command(
+                        "train",
+                        *options,
+                        "--epochs",
+                        3,
+                        "--resume",
+                        run / "last.pt",
+                        succeeds=False,
+                    )
+                    self.assertIn("configuration", result)
                 else:
                     self.command("train", *options, "--freeze-backbone-epochs", 1)
                 self.assertEqual(len(read_json(run / "history.json")), 2)
